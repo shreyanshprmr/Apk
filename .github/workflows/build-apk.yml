@@ -1,28 +1,43 @@
 name: Build APK from ZIP
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
-  build:
+  build-debug-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project ZIP
+      - name: Extract ZIP and find project
         run: |
-          rm -rf build_src
-          mkdir -p build_src
-          unzip -o SATURDAY-AI-LAB-Android.zip -d build_src
+          set -e
+          ZIP=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -n "$ZIP" ]; then
+            echo "Extracting $ZIP"
+            mkdir -p _extracted
+            unzip -q -o "$ZIP" -d _extracted
+            SETTINGS=$(find _extracted -name "settings.gradle.kts" -not -path "*/node_modules/*" | head -n 1)
+          else
+            echo "No zip found, using repo files directly"
+            SETTINGS=$(find . -name "settings.gradle.kts" | head -n 1)
+          fi
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle.kts not found"; ls -R | head -50; exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "Project dir: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: 'temurin'
           java-version: '17'
 
       - name: Set up Android SDK
@@ -34,12 +49,13 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build Debug APK
-        working-directory: build_src/SATURDAY-AI-LAB
-        run: gradle assembleDebug --stacktrace
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --stacktrace --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
 
-      - name: Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: SATURDAY-AI-LAB-debug-apk
-          path: build_src/SATURDAY-AI-LAB/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+          if-no-files-found: error
